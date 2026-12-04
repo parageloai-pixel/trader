@@ -1,0 +1,185 @@
+//@version=6
+// ============================================================================
+//  Zuckerman Confluence Reversal (ZCR) — 지표(Indicator) 버전 — 차트 표시 + 알림
+//  출처: "Bitcoin and Cryptocurrency Trading for Beginners (3 Books in 1)"
+//        Book 3 기술적 분석 챕터의 규칙을 그대로 코드화
+//   ① 추세 (Ch.15)  : 200MA 위 = 상승추세, 아래 = 하락추세. "Trend is your friend"
+//   ② 상위 타임프레임(Ch.10/15): 한 단계 큰 타임프레임 추세와 같은 방향만 진입
+//   ③ 지지/저항 (Ch.9/14): 피벗 저점/고점 + 50EMA 지지/저항 구간 터치 후 '종가'로 지켜냄
+//   ④ 캔들 반전 패턴 (Ch.11): 장악형, 망치형, 샛별/석별형, 관통형/먹구름형, 유성형
+//   ⑤ RSI (Ch.16)   : 추세 안의 눌림(과매도) / 반등(과매수) 확인
+//   ⑥ 거래량 (Ch.13): 반전 캔들에 거래량 증가 확인
+//   ⑦ 리스크 (Ch.3/6): 손절 = 지지 아래(저항 위), 목표 = 손익비 1:2 이상, OCO 브래킷
+// ============================================================================
+indicator("ZCR – Zuckerman Confluence Reversal [Indicator]", shorttitle = "ZCR", overlay = true, max_labels_count = 500)
+
+// ---------------- Inputs ----------------
+gT   = "① 추세"
+maFastLen = input.int(20,  "EMA 단기",   group = gT)
+maMidLen  = input.int(50,  "EMA 중기 (지지/저항 MA)", group = gT)
+maLongLen = input.int(200, "SMA 장기 (추세 기준)",   group = gT)
+useHtf    = input.bool(true, "상위 타임프레임 추세 필터", group = gT)
+htf       = input.timeframe("D", "상위 타임프레임", group = gT)
+htfLen    = input.int(50, "상위TF EMA 길이", group = gT)
+
+gS   = "③ 지지/저항"
+pivLen    = input.int(5, "피벗 좌우 봉 수", group = gS)
+zoneAtr   = input.float(0.6, "지지/저항 구간 폭 (ATR 배수)", step = 0.1, group = gS)
+touchBars = input.int(3, "터치 확인 봉 수", group = gS)
+
+gR   = "⑤⑥ RSI / 거래량"
+rsiLen    = input.int(14, "RSI 길이", group = gR)
+rsiLow    = input.float(40, "롱: 최근 RSI 이하", group = gR)
+rsiHigh   = input.float(60, "숏: 최근 RSI 이상", group = gR)
+rsiLook   = input.int(5, "RSI 확인 봉 수", group = gR)
+useVol    = input.bool(true, "거래량 확인 사용", group = gR)
+volLen    = input.int(20, "거래량 평균 길이", group = gR)
+volMult   = input.float(1.0, "거래량 배수 (평균 대비)", step = 0.1, group = gR)
+
+gK   = "⑦ 리스크 관리"
+atrLen    = input.int(14, "ATR 길이", group = gK)
+slBuf     = input.float(0.5, "손절 버퍼 (ATR 배수)", step = 0.1, group = gK)
+rr        = input.float(2.0, "손익비 (목표 R)", step = 0.25, group = gK)
+maxRisk   = input.float(3.0, "최대 허용 손절폭 (ATR 배수)", step = 0.5, group = gK)
+allowLong = input.bool(true, "롱(매수) 허용", group = gK)
+allowShort= input.bool(false, "숏(매도) 허용 (크립토는 백테스트상 숏 열위 → 기본 OFF)", group = gK)
+beAtR     = input.float(0.0, "본절 이동 트리거 (R, 0=끄기 | 1.0=승률↑ 수익↓)", step = 0.25, group = gK)
+beOffR    = input.float(0.1, "본절 스탑 위치 (진입가 + R배수, 수수료 커버)", step = 0.05, group = gK)
+
+// ---------------- Core series ----------------
+emaF = ta.ema(close, maFastLen)
+emaM = ta.ema(close, maMidLen)
+smaL = ta.sma(close, maLongLen)
+atr  = ta.atr(atrLen)
+rsi  = ta.rsi(close, rsiLen)
+volAvg = ta.sma(volume, volLen)
+vOk  = not useVol or volume > volAvg * volMult
+
+// ② 상위 타임프레임 (확정봉만 사용 → 리페인트 없음)
+htfUp = request.security(syminfo.tickerid, htf, close[1] > ta.ema(close, htfLen)[1], lookahead = barmerge.lookahead_on)
+htfDn = request.security(syminfo.tickerid, htf, close[1] < ta.ema(close, htfLen)[1], lookahead = barmerge.lookahead_on)
+
+// ① 추세
+upTrend = close > smaL and emaM > smaL and (not useHtf or htfUp)
+dnTrend = close < smaL and emaM < smaL and (not useHtf or htfDn)
+
+// ③ 지지/저항: 최근 확정 피벗
+var float supLvl = na
+var float resLvl = na
+pl = ta.pivotlow(low, pivLen, pivLen)
+ph = ta.pivothigh(high, pivLen, pivLen)
+if not na(pl)
+    supLvl := pl
+if not na(ph)
+    resLvl := ph
+
+lowN  = ta.lowest(low, touchBars)
+highN = ta.highest(high, touchBars)
+touchSupMA  = lowN <= emaM + atr * zoneAtr and close > emaM
+touchSupPiv = not na(supLvl) and lowN <= supLvl + atr * zoneAtr and close > supLvl
+touchResMA  = highN >= emaM - atr * zoneAtr and close < emaM
+touchResPiv = not na(resLvl) and highN >= resLvl - atr * zoneAtr and close < resLvl
+atSupport    = touchSupMA or touchSupPiv
+atResistance = touchResMA or touchResPiv
+
+// ④ 캔들 패턴
+body    = math.abs(close - open)
+rng     = high - low
+upWick  = high - math.max(open, close)
+loWick  = math.min(open, close) - low
+isG(i)  => close[i] > open[i]
+isR(i)  => close[i] < open[i]
+avgBody = ta.sma(math.abs(close - open), 14)
+long1 = math.abs(close[1] - open[1]) > avgBody[1]
+long2 = math.abs(close[2] - open[2]) > avgBody[2]
+
+bullEngulf = isR(1) and isG(0) and close >= open[1] and open <= close[1] and body > math.abs(close[1] - open[1])
+hammer     = rng > 0 and loWick >= 2 * body and upWick <= body and body > 0 and close > (low + rng * 0.6)
+morningSt  = isR(2) and long2 and math.abs(close[1] - open[1]) < math.abs(close[2] - open[2]) * 0.35 and isG(0) and close > (open[2] + close[2]) / 2
+piercing   = isR(1) and long1 and isG(0) and open < close[1] and close > (open[1] + close[1]) / 2 and close < open[1]
+bullCandle = bullEngulf or hammer or morningSt or piercing
+
+bearEngulf = isG(1) and isR(0) and close <= open[1] and open >= close[1] and body > math.abs(close[1] - open[1])
+shootStar  = rng > 0 and upWick >= 2 * body and loWick <= body and body > 0 and close < (high - rng * 0.6)
+eveningSt  = isG(2) and long2 and math.abs(close[1] - open[1]) < math.abs(close[2] - open[2]) * 0.35 and isR(0) and close < (open[2] + close[2]) / 2
+darkCloud  = isG(1) and long1 and isR(0) and open > close[1] and close < (open[1] + close[1]) / 2 and close > open[1]
+bearCandle = bearEngulf or shootStar or eveningSt or darkCloud
+
+// ⑤ RSI 눌림/반등
+rsiDip  = ta.lowest(rsi, rsiLook) <= rsiLow
+rsiPop  = ta.highest(rsi, rsiLook) >= rsiHigh
+
+// ⑦ 손절/목표 (신호봉 기준)
+longStop   = ta.lowest(low, touchBars) - atr * slBuf
+shortStop  = ta.highest(high, touchBars) + atr * slBuf
+longRiskOk  = (close - longStop)  <= atr * maxRisk
+shortRiskOk = (shortStop - close) <= atr * maxRisk
+
+buySig  = allowLong  and barstate.isconfirmed and upTrend and atSupport    and bullCandle and rsiDip and vOk and longRiskOk
+sellSig = allowShort and barstate.isconfirmed and dnTrend and atResistance and bearCandle and rsiPop and vOk and shortRiskOk
+
+// ---------------- Orders (OCO bracket) ----------------
+// ---------------- 가상 포지션 추적 (진행 중이면 새 신호 무시 → 전략과 동일 규칙) ----------------
+var int   pos = 0
+var float ep = na
+var float sl = na
+var float tp = na
+var float r1 = na
+
+// 청산 체크 (보수적: 같은 봉에서 손절·목표 동시 터치 시 손절 우선)
+hitTP = false
+hitSL = false
+if pos == 1
+    if low <= sl
+        hitSL := true
+    else if high >= tp
+        hitTP := true
+if pos == -1
+    if high >= sl
+        hitSL := true
+    else if low <= tp
+        hitTP := true
+if hitSL or hitTP
+    pos := 0
+if pos == 1 and beAtR > 0 and high >= ep + r1 * beAtR
+    sl := math.max(sl, ep + r1 * beOffR)
+if pos == -1 and beAtR > 0 and low <= ep - r1 * beAtR
+    sl := math.min(sl, ep - r1 * beOffR)
+
+newBuy  = buySig  and pos == 0 and not (hitSL or hitTP)
+newSell = sellSig and pos == 0 and not (hitSL or hitTP)
+if newBuy
+    pos := 1
+    ep  := close
+    sl  := longStop
+    r1  := close - longStop
+    tp  := close + r1 * rr
+if newSell
+    pos := -1
+    ep  := close
+    sl  := shortStop
+    r1  := shortStop - close
+    tp  := close - r1 * rr
+if newBuy or newSell
+    label.new(bar_index, newBuy ? low : high,
+         (newBuy ? "BUY 저점" : "SELL 고점") + "\n진입 " + str.tostring(ep, format.mintick) + "\n손절 " + str.tostring(sl, format.mintick) + "\n목표 " + str.tostring(tp, format.mintick) + " (1:" + str.tostring(rr) + ")",
+         style = newBuy ? label.style_label_up : label.style_label_down,
+         color = newBuy ? color.new(color.green, 0) : color.new(color.red, 0), textcolor = color.white, size = size.small,
+         yloc = newBuy ? yloc.belowbar : yloc.abovebar)
+
+// ---------------- Visuals ----------------
+plot(emaF, "EMA20",  color.new(color.aqua, 30))
+plot(emaM, "EMA50",  color.new(color.blue, 0), 2)
+plot(smaL, "SMA200", color.new(color.red, 0), 2)
+plot(pos != 0 ? sl : na, "손절선", color.red,   2, plot.style_linebr)
+plot(pos != 0 ? tp : na, "목표선", color.green, 2, plot.style_linebr)
+plot(pos != 0 ? ep : na, "진입가", color.gray,  1, plot.style_linebr)
+plotshape(hitTP, "목표 도달", shape.xcross, location.abovebar, color.green, text = "TP", textcolor = color.green, size = size.tiny)
+plotshape(hitSL, "손절",     shape.xcross, location.belowbar, color.red,   text = "SL", textcolor = color.red,   size = size.tiny)
+bgcolor(upTrend ? color.new(color.green, 94) : dnTrend ? color.new(color.red, 94) : na, title = "추세 배경")
+
+// ---------------- Alerts ----------------
+alertcondition(newBuy,  "ZCR BUY (저점)",  "ZCR BUY {{ticker}} {{interval}} @ {{close}}")
+alertcondition(newSell, "ZCR SELL (고점)", "ZCR SELL {{ticker}} {{interval}} @ {{close}}")
+alertcondition(hitTP,   "ZCR 목표 도달",   "ZCR TP hit {{ticker}} @ {{close}}")
+alertcondition(hitSL,   "ZCR 손절",       "ZCR SL hit {{ticker}} @ {{close}}")
