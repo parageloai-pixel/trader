@@ -4,7 +4,7 @@
 // 일봉 전용. 재료·수급·업종은 차트로 판별 불가하므로 직접 확인할 것.
 indicator("거장09 성장주 2차 분출 (30년 노하우 성장주 차트)", "거장09", overlay = true, max_labels_count = 500, max_bars_back = 500)
 useIdx = input.bool(true, "지수 필터 (지수>50일선 + 50·200일선 우상향)")
-idxSym = input.symbol("KRX:KOSPI", "지수 (미국주식이면 SP:SPX 등으로 변경)")
+idxSym = input.symbol("KRX:KOSPI", "지수 (미국주식이면 TVC:SPX 등으로 변경)")
 idxF() =>
     a = ta.sma(close, 50)
     b = ta.sma(close, 200)

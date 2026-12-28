@@ -4,7 +4,7 @@
 // 일봉 전용. 재료·수급·업종은 차트로 판별 불가하므로 직접 확인할 것.
 indicator("거장통합 03+16+01 (되돌림·월봉5선·박스돌파)", "거장통합", overlay = true, max_labels_count = 500, max_bars_back = 500)
 useIdx = input.bool(true, "지수 필터 (01·03에만 적용)")
-idxSym = input.symbol("KRX:KOSPI", "지수 (미국주식이면 SP:SPX 등으로 변경)")
+idxSym = input.symbol("KRX:KOSPI", "지수 (미국주식이면 TVC:SPX 등으로 변경)")
 cost = input.float(0.3, "왕복 비용 % (수수료+세금)")
 y0 = input.int(1990, "검증 시작 연도")
 y1 = input.int(2100, "검증 종료 연도")
