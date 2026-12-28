@@ -1,3 +1,5 @@
+> 거장 47인 PDF 기반 16개 기법 지표는 [MASTERS.md](MASTERS.md)에 있습니다.
+
 # ZCR – Zuckerman Confluence Reversal (TradingView Pine v6)
 
 책 *Bitcoin and Cryptocurrency Trading for Beginners – Novice to Expert (3 Books in 1)* 의
@@ -33,7 +35,7 @@ Book 3 기술적 분석 규칙을 그대로 코드화한 TradingView 지표/전�
 | SOLUSDT | **롱 전용 (표본 외 검증)** | 27 | 44.4% | 1.66 | +7.22% | 3.6% |
 | BTCUSDT 1h | 롱 전용 | 35 | 40.0% | 0.97 | −0.11% | 1.2% |
 
-*순수익은 매 거래 자본의 10%만 투입한 기준. 같은 기간 바이앤홀드 수익률이 훨씬 큼 (BTC +200%).*
+*순수익과 MDD는 매 거래 자본의 10%만 투입한 기준입니다. **MDD가 낮은 것은 대부분 투입 비중이 작아서이며, 전액 투자한 바이앤홀드(BTC +200%)의 MDD와 직접 비교하면 안 됩니다.** BTC 일봉에서는 신호가 0건이었습니다.*
 
 ### 해석
 - **승률 100%는 불가능**합니다. 손익비 1:2 구조에서는 승률 34%만 넘으면 수익 → 이 전략은 40~63%.

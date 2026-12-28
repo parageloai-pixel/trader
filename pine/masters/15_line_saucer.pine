@@ -1,0 +1,104 @@
+//@version=6
+// [15] 선형·접시형 바닥 돌파 — 차트 패턴편
+// 고점 대비 20% 이상 하락 후 (선형) 40봉 폭 15% 이내 횡보 상단을 거래량 2배로 돌파, 또는 (접시형) 둥근 바닥 + 거래량 증가 + 10봉 플랫폼 돌파 시 매수
+// 일봉 전용. 재료·수급·업종은 차트로 판별 불가하므로 직접 확인할 것.
+indicator("거장15 선형·접시형 바닥 돌파 (차트 패턴편)", "거장15", overlay = true, max_labels_count = 500, max_bars_back = 500)
+v20 = ta.sma(volume, 20)[1]
+ma20 = ta.sma(close, 20)
+ma50 = ta.sma(close, 50)
+ma60 = ta.sma(close, 60)
+ma120 = ta.sma(close, 120)
+tech() =>
+    top = ta.highest(high, 40)[1]
+    bot = ta.lowest(low, 40)[1]
+    h250 = ta.highest(high, 250)
+    hi10 = ta.highest(high, 10)[1]
+    l10 = ta.lowest(low, 10)[1]
+    vA = ta.sma(volume, 20)
+    ln = top / bot <= 1.15 and close > top and volume > v20 * 2
+    sc = ma20[40] > ma20[20] * 1.03 and ma20 > ma20[20] * 1.03 and vA > vA[20] and hi10 / l10 <= 1.12 and close > hi10 and volume > v20 * 1.5
+    sig = h250 >= close * 1.2 and close > open and (ln or sc)
+    [sig, close * 0.9, float(na), 20.0, float(na), close < ma60, false, 0]
+// ── 매매 엔진: 신호봉 종가 매수, 왕복비용 차감, 손절 우선(보수적), 미청산은 현재가로 평가 ──
+cost = input.float(0.3, "왕복 비용 % (수수료+세금)")
+y0 = input.int(1990, "검증 시작 연도")
+y1 = input.int(2100, "검증 종료 연도")
+sim(bool sig, float stp, float lv, float tp1, float tpx, bool ex, bool np, int mb) =>
+    var int pos = 0
+    var float ep = na
+    var float st = na
+    var float el = na
+    var float tx = na
+    var int eb = 0
+    var bool hf = false
+    var float acc = 0.0
+    var int n = 0
+    var int w = 0
+    var float gp = 0.0
+    var float gl = 0.0
+    var float mae = 0.0
+    int ev = 0
+    float r = na
+    if pos == 1
+        float px = na
+        if open <= st
+            px := open
+        else if low <= st
+            px := st
+        else
+            if tp1 > 0 and not hf and high >= ep * (1 + tp1 / 100)
+                hf := true
+                acc := tp1 / 2
+                ev := 2
+            if high >= tx
+                px := math.max(open, tx)
+            else if close < el or (ex and (not np or close > ep * (1 + cost / 100))) or (mb > 0 and bar_index - eb >= mb)
+                px := close
+        mae := math.min(mae, (math.max(low, nz(math.min(st, open), low)) / ep - 1) * 100)
+        if not na(px)
+            r := (px / ep - 1) * 100 * (hf ? 0.5 : 1) + acc - cost
+            n += 1
+            w += r > 0 ? 1 : 0
+            gp += math.max(r, 0)
+            gl += math.max(-r, 0)
+            pos := 0
+            ev := 3
+    else if sig and barstate.isconfirmed and year >= y0 and year <= y1
+        pos := 1
+        ep := close
+        st := stp
+        el := lv
+        tx := tpx
+        eb := bar_index
+        hf := false
+        acc := 0.0
+        ev := 1
+    float o = pos == 1 ? (close / ep - 1) * 100 * (hf ? 0.5 : 1) + acc - cost : 0.0
+    [ev, r, ep, st, pos, n + pos, w + (o > 0 ? 1 : 0), gp + math.max(o, 0), gl + math.max(-o, 0), mae]
+[sg, sS, sL, sH, sT, sX, sP, sM] = tech()
+[ev, r, ep, st, pos, n, w, gp, gl, mae] = sim(sg, sS, sL, sH, sT, sX, sP, sM)
+if ev == 1
+    label.new(bar_index, low, "BUY\n" + str.tostring(ep, format.mintick) + (na(st) ? "" : "\n손절 " + str.tostring(st, format.mintick)), yloc = yloc.belowbar, style = label.style_label_up, color = color.green, textcolor = color.white, size = size.small)
+if ev == 3
+    label.new(bar_index, high, "SELL\n" + str.tostring(r, "+0.0;-0.0") + "%", yloc = yloc.abovebar, style = label.style_label_down, color = r > 0 ? color.blue : color.red, textcolor = color.white, size = size.small)
+plotshape(ev == 2, "1차 익절", shape.circle, location.abovebar, color.orange, text = "절반익절", textcolor = color.orange)
+plot(pos == 1 ? ep : na, "진입가", color.gray, 1, plot.style_linebr)
+plot(pos == 1 ? st : na, "손절가", color.red, 2, plot.style_linebr)
+var tb = table.new(position.top_right, 2, 6, color.new(color.black, 20), border_width = 1)
+row(int i, string a, string b) =>
+    table.cell(tb, 0, i, a, text_color = color.white, text_halign = text.align_left)
+    table.cell(tb, 1, i, b, text_color = color.yellow)
+if barstate.islast
+    row(0, "이 종목 성적", str.tostring(n) + "회")
+    row(1, "승률", n > 0 ? str.tostring(100.0 * w / n, "0.0") + "%" : "-")
+    row(2, "손익비(PF)", gl > 0 ? str.tostring(gp / gl, "0.00") : "-")
+    row(3, "평균 손익/회", n > 0 ? str.tostring((gp - gl) / n, "0.00") + "%" : "-")
+    row(4, "보유 중 최대 평가손", str.tostring(mae, "0.0") + "%")
+    row(5, "현재", pos == 1 ? "보유중" : "대기")
+plot(n, "거래수", display = display.data_window)
+plot(w, "승리수", display = display.data_window)
+plot(gp, "총이익%", display = display.data_window)
+plot(gl, "총손실%", display = display.data_window)
+alertcondition(ev == 1, "매수 신호", "{{ticker}} 매수 신호 @ {{close}}")
+alertcondition(ev == 2, "1차 익절", "{{ticker}} 1차 익절 구간")
+alertcondition(ev == 3, "청산 신호", "{{ticker}} 청산 @ {{close}}")
