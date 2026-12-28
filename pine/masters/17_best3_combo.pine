@@ -1,0 +1,168 @@
+//@version=6
+// [통합] 03 돌파 후 되돌림 + 16 월봉 5선 안착 + 01 장기 박스권 돌파
+// 자금을 3등분해 기법마다 1/3씩 독립 매매. 각 기법은 자기 규칙으로만 사고판다. 신호가 겹치면 비중이 1/3 → 2/3 → 3/3으로 커진다
+// 일봉 전용. 재료·수급·업종은 차트로 판별 불가하므로 직접 확인할 것.
+indicator("거장통합 03+16+01 (되돌림·월봉5선·박스돌파)", "거장통합", overlay = true, max_labels_count = 500, max_bars_back = 500)
+useIdx = input.bool(true, "지수 필터 (01·03에만 적용)")
+idxSym = input.symbol("KRX:KOSPI", "지수 (미국주식이면 SP:SPX 등으로 변경)")
+cost = input.float(0.3, "왕복 비용 % (수수료+세금)")
+y0 = input.int(1990, "검증 시작 연도")
+y1 = input.int(2100, "검증 종료 연도")
+idxF() =>
+    a = ta.sma(close, 50)
+    b = ta.sma(close, 200)
+    (close > a and a > a[5] and b > b[5])[1]
+idxRaw = request.security(idxSym, "D", idxF(), lookahead = barmerge.lookahead_on)
+idxOK = not useIdx or idxRaw
+v20 = ta.sma(volume, 20)[1]
+ma60 = ta.sma(close, 60)
+hh120 = ta.highest(high, 120)[1]
+ll120 = ta.lowest(low, 120)[1]
+// 01 박스권 돌파
+s01 = idxOK and hh120 / ll120 <= 1.4 and close > hh120 and close > open and volume > v20 * 2
+// 03 돌파 후 되돌림
+var float L = na
+var int B = 0
+if close < L * 0.97 or bar_index - B > 30
+    L := na
+s03 = idxOK and bar_index - B >= 3 and low <= L * 1.02 and close > L and close > open and close > close[1]
+line03 = L
+if s03
+    L := na
+if close > hh120 and close > open and volume > v20 * 1.5
+    L := hh120
+    B := bar_index
+// 16 월봉 5선 3개월 안착
+mF() =>
+    ab = close > ta.sma(close, 5)
+    c = ab and ab[1] and ab[2] and not ab[3]
+    [c[1], not ab[1]]
+[mUp3, mDn] = request.security(syminfo.tickerid, "M", mF(), lookahead = barmerge.lookahead_on)
+newM = ta.change(time("M")) != 0
+s16 = mUp3 and newM
+// ── 매매 엔진: 신호봉 종가 매수, 비용 차감, 손절 우선(보수적), 미청산은 현재가로 평가 ──
+sim(bool sig, float lv, bool half, bool ex) =>
+    var int pos = 0
+    var float ep = na
+    var float st = na
+    var float el = na
+    var bool hf = false
+    var int n = 0
+    var int w = 0
+    var float gp = 0.0
+    var float gl = 0.0
+    var float eq = 1.0
+    int ev = 0
+    float r = na
+    if pos == 1
+        float px = na
+        if open <= st
+            px := open
+        else if low <= st
+            px := st
+        else
+            if half and not hf and high >= ep * 1.2
+                hf := true
+                ev := 2
+            if close < el or ex
+                px := close
+        if not na(px)
+            r := (px / ep - 1) * 100 * (hf ? 0.5 : 1) + (hf ? 10 : 0) - cost
+            n += 1
+            w += r > 0 ? 1 : 0
+            gp += math.max(r, 0)
+            gl += math.max(-r, 0)
+            eq *= 1 + r / 100
+            pos := 0
+            ev := 3
+    else if sig and barstate.isconfirmed and year >= y0 and year <= y1
+        pos := 1
+        ep := close
+        st := close * 0.9
+        el := lv
+        hf := false
+        ev := 1
+    float o = pos == 1 ? (close / ep - 1) * 100 * (hf ? 0.5 : 1) + (hf ? 10 : 0) - cost : 0.0
+    [ev, r, st, el, pos, n + pos, w + (o > 0 ? 1 : 0), gp + math.max(o, 0), gl + math.max(-o, 0), eq * (1 + o / 100)]
+[evA, rA, stA, elA, posA, nA, wA, gA, zA, eqA] = sim(s03, line03 * 0.97, true, close < ma60)
+[evB, rB, stB, elB, posB, nB, wB, gB, zB, eqB] = sim(s16, na, false, mDn)
+[evC, rC, stC, elC, posC, nC, wC, gC, zC, eqC] = sim(s01, hh120 * 0.97, true, close < ma60)
+held = posA + posB + posC
+eqT = (eqA + eqB + eqC) / 3
+var float pk = 1.0
+var float mdd = 0.0
+pk := math.max(pk, eqT)
+mdd := math.min(mdd, eqT / pk - 1)
+// 비교용: 같은 기간 단순 보유
+var float b0 = na
+var float bpk = na
+var float bEnd = na
+var float bmdd = 0.0
+if bar_index >= 120 and year >= y0 and year <= y1
+    b0 := na(b0) ? close : b0
+    bpk := math.max(nz(bpk, close), close)
+    bmdd := math.min(bmdd, close / bpk - 1)
+    bEnd := close
+bh = (bEnd / b0 - 1) * 100
+// ── 표시 ──
+p(float x) => str.tostring(x, format.mintick)
+buyT(string nm, float st, float el) => "\n" + nm + " 손절 " + p(st) + (na(el) ? "" : " / 종가이탈 " + p(el))
+sellT(string nm, float r) => "\n" + nm + " " + str.tostring(r, "+0.0;-0.0") + "%"
+if evA == 1 or evB == 1 or evC == 1
+    t = "BUY " + p(close) + " (보유 " + str.tostring(held) + "/3)" + (evA == 1 ? buyT("되돌림03", stA, elA) : "") + (evB == 1 ? buyT("월봉16", stB, elB) : "") + (evC == 1 ? buyT("박스01", stC, elC) : "")
+    label.new(bar_index, low, t, yloc = yloc.belowbar, style = label.style_label_up, color = held >= 3 ? color.maroon : held == 2 ? color.purple : color.green, textcolor = color.white, size = size.small)
+if evA == 3 or evB == 3 or evC == 3
+    t = "SELL (남은 보유 " + str.tostring(held) + "/3)" + (evA == 3 ? sellT("되돌림03", rA) : "") + (evB == 3 ? sellT("월봉16", rB) : "") + (evC == 3 ? sellT("박스01", rC) : "")
+    good = nz(evA == 3 ? rA : 0) + nz(evB == 3 ? rB : 0) + nz(evC == 3 ? rC : 0) > 0
+    label.new(bar_index, high, t, yloc = yloc.abovebar, style = label.style_label_down, color = good ? color.blue : color.red, textcolor = color.white, size = size.small)
+plotshape(evA == 2 or evC == 2, "절반 익절", shape.circle, location.abovebar, color.orange, text = "절반익절", textcolor = color.orange)
+plot(posA == 1 ? stA : na, "03 손절가", color.green, 1, plot.style_linebr)
+plot(posB == 1 ? stB : na, "16 손절가", color.purple, 1, plot.style_linebr)
+plot(posC == 1 ? stC : na, "01 손절가", color.teal, 1, plot.style_linebr)
+bgcolor(held == 0 ? na : color.new(color.green, held == 1 ? 94 : held == 2 ? 88 : 80), title = "보유 비중 배경")
+var tb = table.new(position.top_right, 6, 8, color.new(color.black, 15), border_width = 1)
+cell(int c, int i, string t, color k) => table.cell(tb, c, i, t, text_color = k, text_size = size.small)
+stat(int i, string a, int n, int w, float g, float z, string now) =>
+    k = n == 0 ? color.gray : g > z ? color.lime : color.red
+    cell(0, i, a, color.white)
+    cell(1, i, str.tostring(n), k)
+    cell(2, i, n > 0 ? str.tostring(100.0 * w / n, "0") + "%" : "-", k)
+    cell(3, i, z > 0 ? str.tostring(g / z, "0.00") : "-", k)
+    cell(4, i, n > 0 ? str.tostring((g - z) / n, "0.0") : "-", k)
+    cell(5, i, now, color.yellow)
+nT = nA + nB + nC
+wT = wA + wB + wC
+gT = gA + gB + gC
+zT = zA + zB + zC
+if barstate.islast
+    cell(0, 0, "이 종목 성적", color.white)
+    cell(1, 0, "거래", color.white)
+    cell(2, 0, "승률", color.white)
+    cell(3, 0, "PF", color.white)
+    cell(4, 0, "평균%", color.white)
+    cell(5, 0, "현재", color.white)
+    stat(1, "03 되돌림", nA, wA, gA, zA, posA == 1 ? "보유" : "대기")
+    stat(2, "16 월봉5선", nB, wB, gB, zB, posB == 1 ? "보유" : "대기")
+    stat(3, "01 박스돌파", nC, wC, gC, zC, posC == 1 ? "보유" : "대기")
+    stat(4, "통합", nT, wT, gT, zT, str.tostring(held) + "/3")
+    cell(0, 5, "", color.white)
+    cell(1, 5, "누적", color.white)
+    cell(2, 5, "최대낙폭", color.white)
+    cell(0, 6, "통합 (1/3씩)", color.white)
+    cell(1, 6, str.tostring((eqT - 1) * 100, "0") + "%", color.yellow)
+    cell(2, 6, str.tostring(mdd * 100, "0") + "%", color.yellow)
+    cell(0, 7, "단순 보유", color.white)
+    cell(1, 7, str.tostring(bh, "0") + "%", color.yellow)
+    cell(2, 7, str.tostring(bmdd * 100, "0") + "%", color.yellow)
+plot(nT, "거래수", display = display.data_window)
+plot(wT, "승리수", display = display.data_window)
+plot(gT, "총이익%", display = display.data_window)
+plot(zT, "총손실%", display = display.data_window)
+plot((eqT - 1) * 100, "통합 누적%", display = display.data_window)
+plot(mdd * 100, "통합 최대낙폭%", display = display.data_window)
+plot((eqB - 1) * 100, "16 단독 누적%", display = display.data_window)
+plot(bh, "단순보유 누적%", display = display.data_window)
+plot(bmdd * 100, "단순보유 낙폭%", display = display.data_window)
+alertcondition(evA == 1 or evB == 1 or evC == 1, "매수 신호 (1/3 매수)", "{{ticker}} 매수 신호 @ {{close}} - 자금의 1/3씩")
+alertcondition(evA == 2 or evC == 2, "절반 익절", "{{ticker}} +20% 절반 익절 구간")
+alertcondition(evA == 3 or evB == 3 or evC == 3, "청산 신호", "{{ticker}} 청산 신호 @ {{close}} - 차트에서 해당 기법 확인")
